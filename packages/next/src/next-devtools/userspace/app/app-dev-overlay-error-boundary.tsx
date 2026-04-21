@@ -16,7 +16,7 @@ type AppDevOverlayErrorBoundaryProps = {
 }
 
 type AppDevOverlayErrorBoundaryState = {
-  reactError: unknown
+  error: null | { thrownValue: unknown }
 }
 
 function ErroredHtml({
@@ -58,14 +58,16 @@ export class AppDevOverlayErrorBoundary extends PureComponent<
   declare context: AppRouterInstance | null
 
   state: AppDevOverlayErrorBoundaryState = {
-    reactError: null,
+    error: null,
   }
 
-  static getDerivedStateFromError(error: Error) {
+  static getDerivedStateFromError(
+    thrownValue: Error
+  ): Partial<AppDevOverlayErrorBoundaryState> {
     RuntimeErrorHandler.hadRuntimeError = true
 
     return {
-      reactError: error,
+      error: { thrownValue },
     }
   }
 
@@ -87,22 +89,25 @@ export class AppDevOverlayErrorBoundary extends PureComponent<
   }
 
   reset = () => {
-    this.setState({ reactError: null })
+    this.setState({ error: null })
   }
 
   render() {
     const { children, globalError } = this.props
-    const { reactError } = this.state
+    const { error } = this.state
 
-    const fallback = (
-      <ErroredHtml
-        globalError={globalError}
-        error={reactError}
-        reset={this.reset}
-        unstable_retry={this.unstable_retry}
-      />
-    )
+    if (error !== null) {
+      const thrownValue = error.thrownValue
+      return (
+        <ErroredHtml
+          globalError={globalError}
+          error={thrownValue}
+          reset={this.reset}
+          unstable_retry={this.unstable_retry}
+        />
+      )
+    }
 
-    return reactError !== null ? fallback : children
+    return children
   }
 }
