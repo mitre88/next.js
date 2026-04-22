@@ -3567,7 +3567,7 @@ async fn value_visitor_inner(
             _,
             box JsValue::WellKnownFunction(WellKnownFunctionKind::RequireResolve),
             args,
-        ) => require_resolve_visitor(origin, args).await?,
+        ) => require_resolve_visitor(origin, args.into_vec()).await?,
         JsValue::Call(
             _,
             box JsValue::WellKnownFunction(WellKnownFunctionKind::ImportMetaGlob),
@@ -3581,7 +3581,7 @@ async fn value_visitor_inner(
             _,
             box JsValue::WellKnownFunction(WellKnownFunctionKind::RequireContext),
             args,
-        ) => require_context_visitor(origin, args).await?,
+        ) => require_context_visitor(origin, args.into_vec()).await?,
         JsValue::Call(
             _,
             box JsValue::WellKnownFunction(
@@ -3777,7 +3777,7 @@ async fn require_context_visitor(
 ) -> Result<JsValue> {
     let options = match parse_require_context(&args) {
         Ok(options) => options,
-        Err(err) => {
+        Err(_err) => {
             return Ok(JsValue::unknown(
                 JsValue::call(
                     Box::new(JsValue::WellKnownFunction(
@@ -3786,7 +3786,7 @@ async fn require_context_visitor(
                     args,
                 ),
                 true,
-                PrettyPrintError(&err).to_string(),
+                "require.context() options parse error",
             ));
         }
     };

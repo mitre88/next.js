@@ -412,9 +412,13 @@ pub enum JsValue {
     WellKnownFunction(WellKnownFunctionKind),
     /// Not-analyzable value. Might contain the original value for additional
     /// info. Has a reason string for explanation.
+    ///
+    /// `reason` is `&'static str` rather than `Cow<'static, str>` — every caller passes a
+    /// string literal, and the 8-byte shrink (16 B fat pointer vs 24 B `Cow`) is one of
+    /// the changes bringing this variant's payload down to 32 B.
     Unknown {
         original_value: Option<Arc<JsValue>>,
-        reason: Cow<'static, str>,
+        reason: &'static str,
         has_side_effects: bool,
     },
 
@@ -459,11 +463,17 @@ pub enum JsValue {
     /// Binary expression e. g. `expr == expr`
     Binary(u32, Box<JsValue>, BinaryOperator, Box<JsValue>),
     /// A constructor call.
-    /// `(total_node_count, callee, args)`
-    New(u32, Box<JsValue>, Vec<JsValue>),
+    /// `(total_node_count, callee, args)`.
+    ///
+    /// `args` is `Box<[JsValue]>` rather than `Vec<JsValue>` — analysis doesn't push to
+    /// args after construction, and the 8-byte shrink (16 B fat pointer vs 24 B Vec) is
+    /// what brings this variant's payload from 36 B to 28 B (32 B aligned).
+    New(u32, Box<JsValue>, Box<[JsValue]>),
     /// A function call without a `this` context.
-    /// `(total_node_count, callee, args)`
-    Call(u32, Box<JsValue>, Vec<JsValue>),
+    /// `(total_node_count, callee, args)`.
+    ///
+    /// Same `Box<[JsValue]>` shape as `New` for the same reason.
+    Call(u32, Box<JsValue>, Box<[JsValue]>),
     /// A super call to the parent constructor.
     /// `(total_node_count, args)`
     SuperCall(u32, Vec<JsValue>),
@@ -1157,11 +1167,19 @@ impl JsValue {
     }
 
     pub fn new(f: Box<JsValue>, args: Vec<JsValue>) -> Self {
-        Self::New(1 + f.total_nodes() + total_nodes(&args), f, args)
+        Self::New(
+            1 + f.total_nodes() + total_nodes(&args),
+            f,
+            args.into_boxed_slice(),
+        )
     }
 
     pub fn call(f: Box<JsValue>, args: Vec<JsValue>) -> Self {
-        Self::Call(1 + f.total_nodes() + total_nodes(&args), f, args)
+        Self::Call(
+            1 + f.total_nodes() + total_nodes(&args),
+            f,
+            args.into_boxed_slice(),
+        )
     }
 
     pub fn super_call(args: Vec<JsValue>) -> Self {
@@ -1192,19 +1210,19 @@ impl JsValue {
     pub fn unknown(
         value: impl Into<Arc<JsValue>>,
         side_effects: bool,
-        reason: impl Into<Cow<'static, str>>,
+        reason: &'static str,
     ) -> Self {
         Self::Unknown {
             original_value: Some(value.into()),
-            reason: reason.into(),
+            reason,
             has_side_effects: side_effects,
         }
     }
 
-    pub fn unknown_empty(side_effects: bool, reason: impl Into<Cow<'static, str>>) -> Self {
+    pub fn unknown_empty(side_effects: bool, reason: &'static str) -> Self {
         Self::Unknown {
             original_value: None,
-            reason: reason.into(),
+            reason,
             has_side_effects: side_effects,
         }
     }
@@ -1213,12 +1231,12 @@ impl JsValue {
         is_unknown: bool,
         value: JsValue,
         side_effects: bool,
-        reason: impl Into<Cow<'static, str>>,
+        reason: &'static str,
     ) -> Self {
         if is_unknown {
             Self::Unknown {
                 original_value: Some(value.into()),
-                reason: reason.into(),
+                reason,
                 has_side_effects: side_effects,
             }
         } else {
@@ -2033,27 +2051,19 @@ impl JsValue {
 // Unknown management
 impl JsValue {
     /// Convert the value into unknown with a specific reason.
-    pub fn make_unknown(&mut self, side_effects: bool, reason: impl Into<Cow<'static, str>>) {
+    pub fn make_unknown(&mut self, side_effects: bool, reason: &'static str) {
         *self = JsValue::unknown(take(self), side_effects || self.has_side_effects(), reason);
     }
 
     /// Convert the owned value into unknown with a specific reason.
-    pub fn into_unknown(
-        mut self,
-        side_effects: bool,
-        reason: impl Into<Cow<'static, str>>,
-    ) -> Self {
+    pub fn into_unknown(mut self, side_effects: bool, reason: &'static str) -> Self {
         self.make_unknown(side_effects, reason);
         self
     }
 
     /// Convert the value into unknown with a specific reason, but don't retain
     /// the original value.
-    pub fn make_unknown_without_content(
-        &mut self,
-        side_effects: bool,
-        reason: impl Into<Cow<'static, str>>,
-    ) {
+    pub fn make_unknown_without_content(&mut self, side_effects: bool, reason: &'static str) {
         *self = JsValue::unknown_empty(side_effects || self.has_side_effects(), reason);
     }
 
@@ -3637,7 +3647,7 @@ fn is_unresolved_id(i: &Id, unresolved_mark: Mark) -> bool {
 pub mod test_utils {
     use anyhow::Result;
     use turbo_rcstr::rcstr;
-    use turbo_tasks::{FxIndexMap, PrettyPrintError, Vc};
+    use turbo_tasks::{FxIndexMap, Vc};
     use turbopack_core::compile_time_info::CompileTimeInfo;
 
     use super::{
@@ -3736,7 +3746,7 @@ pub mod test_utils {
                         Box::new(RequireContextValue(map)),
                     ))
                 }
-                Err(err) => v.into_unknown(true, PrettyPrintError(&err).to_string()),
+                Err(_err) => v.into_unknown(true, "require.context() options parse error"),
             },
             JsValue::New(
                 _,

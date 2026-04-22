@@ -491,7 +491,9 @@ pub fn replace_builtin(value: &mut JsValue) -> bool {
             *value = JsValue::alternatives(
                 take(values)
                     .into_iter()
-                    .map(|alt| JsValue::call(Box::new(alt), args.clone()))
+                    // `to_vec()` deep-clones the slice into a `Vec` — same cost as the
+                    // pre-refactor `args.clone()` on `Vec<JsValue>`.
+                    .map(|alt| JsValue::call(Box::new(alt), args.to_vec()))
                     .collect(),
             );
             true

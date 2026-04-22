@@ -21,7 +21,8 @@ pub async fn replace_well_known(
             well_known_function_call(
                 kind,
                 JsValue::unknown_empty(false, "this is not analyzed yet"),
-                args,
+                // `into_vec` on `Box<[T]>` is O(1) — reuses the allocation with cap == len.
+                args.into_vec(),
                 compile_time_info,
                 allow_project_root_tracing,
             )
